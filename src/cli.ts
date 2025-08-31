@@ -8,12 +8,16 @@ process.on('uncaughtException', setFailureExitCode);
 process.on('unhandledRejection', setFailureExitCode);
 
 readEnvFile();
-const { spotify_username, gpt_model, redirect_port } = readUserConfig();
+const { spotify_username, gpt_model } = readUserConfig();
 
 const program = new Command();
-
 program
-    .command('generate-playlist') // Needs better naming for flags (ask gpt?)
+    .command('setup') // Needs better naming for flags (ask gpt?)
+    .action(async () => {
+        import { getRefreshToken } from './spotify/auth/get-refresh-token';
+        await getRefreshToken();
+    })
+    .program.command('generate-playlist') // Needs better naming for flags (ask gpt?)
     .argument('prompt')
     .option('-st, --searchType [searchType]', 'Method used to search for songs on spotify')
     .option(
@@ -27,7 +31,8 @@ program
     .option('-ds, --debugSpotify [debugSpotify]', 'Display verbose Spotify related logging for debugging')
     .option('--dryRun [dryRun]', 'Query GPT without creating a playlist')
     .action(async (prompt, { searchType, temperature, maxTokens: max_tokens, debugGpt, debugSpotify, dryRun }) => {
-        const { getAccessToken, createPlaylist, updatePlaylist, getUserAuth, getSong } = await import('./spotify');
+        const { createPlaylist, updatePlaylist, getSong } = await import('./spotify');
+        const { getAccessToken } = await import('./spotify/auth');
         const { playlist } = await import('./commands/playlist/playlist');
 
         printLog(true, `Generating "${prompt}"`);
@@ -45,10 +50,12 @@ program
                 .join('\n')}`,
             'FgMagenta'
         );
-        const code = await getUserAuth(redirect_port);
-        printLog(debugSpotify, `Received user code:\n${code}`, 'FgGreen');
-        const { access_token } = await getAccessToken(code, redirect_port);
-        printLog(debugSpotify, `Received access_token:\n${access_token}`, 'FgGreen');
+
+        const { access_token } = await getAccessToken({
+            refresh_token: process.env.SPOTIFY_REFRESH_TOKEN!,
+            client_id: process.env.SPOTIFY_CLIENT_ID!,
+            client_secret: process.env.SPOTIFY_CLIENT_SECRET!,
+        });
         const tracks = [];
         for (const { song, artist } of songs) {
             const track = await getSong({ song, artist, searchType, token: access_token });
